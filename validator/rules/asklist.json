@@ -1,0 +1,8 @@
+[
+  {
+    "program": "mkdir",
+    "args": ["reports"],
+    "path_arg_indices": [0],
+    "reason": "Создание каталога reports"
+  }
+]
