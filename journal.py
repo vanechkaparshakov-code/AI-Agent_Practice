@@ -1,21 +1,41 @@
+"""
+Чтобы снять с агентов ответственность за журналирование, journal запускается и управляется через Runtime.
+Код подготовлен в виде отдельного Python-модуля для импорта и дальнейшего использования.
+Runtime вызывает функции journal автоматически, а агенты сосредоточены исключительно на выполнении своих задач.
+Дополнительные функции предусмотрены для удобства разработчиков.
+"""
+
+import argparse
 import json
 import os
 import secrets
-from datetime import datetime
 import threading
-import argparse
-import time
+from datetime import datetime
+from typing import Callable, Optional, Any
 
-JOURNAL_PATH = os.environ.get("AGENT_JOURNAL", ".agent/journal/events.jsonl")
+JOURNAL_PATH = os.environ.get(
+    "AGENT_JOURNAL",
+    ".agent/journal/events.jsonl"
+)
+
 _LOCK = threading.Lock()
+VALID_STATUSES = {"success", "partial", "failed", "blocked"}
 
-def new_id (prefix) -> str:
+
+def new_id(prefix: str) -> str:
+    # Создаёт уникальный ID.
     timestamp = datetime.now().strftime("%d_%m_%y_%H%M%S")
-    random_tail = secrets.token_hex(3)
-    return f'{prefix}_{timestamp}_{random_tail}'
+    return f"{prefix}_{timestamp}_{secrets.token_hex(3)}"
 
 
-def log (event_type, run_id = None, task_id = None, agent = None, **payload):
+def _write_event(
+    event_type: str,
+    run_id: Optional[str],
+    task_id: str,
+    agent: str,
+    **payload: Any,
+) -> None:
+    # Внутренняя запись события в JSONL.
     event = {
         "ts": datetime.now().isoformat(timespec="milliseconds"),
         "run_id": run_id,
@@ -25,75 +45,176 @@ def log (event_type, run_id = None, task_id = None, agent = None, **payload):
         "payload": payload,
     }
 
+    folder = os.path.dirname(JOURNAL_PATH)
     with _LOCK:
-        folder = os.path.dirname(JOURNAL_PATH)
         if folder:
             os.makedirs(folder, exist_ok=True)
-        with open(JOURNAL_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
-def start_task(run_id, agent, task) -> str:
-    task_id = new_id("task")
-    log("task_start", run_id=run_id, task_id=task_id, agent=agent, task=task)
-    return task_id
+        with open(JOURNAL_PATH, "a", encoding="utf-8") as file:
+            file.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 
+def log_task(
+    task_name: str,
+    task_num: str,
+    agent: str,
+    task_function: Callable[[], dict],
+    run_id: Optional[str] = None,
+) -> dict:
+    """
+    Единственная публичная функция для Runtime.
+    Journal записывает начало, запускает task_function,
+    записывает завершение и возвращает результат агента.
+    """
+    if not task_name:
+        raise ValueError("task_name не может быть пустым.")
+    if not task_num:
+        raise ValueError("task_num не может быть пустым.")
+    if not agent:
+        raise ValueError("agent не может быть пустым.")
+    if not callable(task_function):
+        raise TypeError("task_function должна быть вызываемой функцией.")
 
-def end_task(run_id, task_id, agent, result):
-    log(
-        "task_end",
-        run_id=run_id,
-        task_id=task_id,
-        agent=agent,
-        status=result.get("status"),
-        summary=result.get("summary"),
-        error=result.get("error"),
+    _write_event(
+        "task_start",
+        run_id,
+        task_num,
+        agent,
+        task=task_name,
     )
 
+    try:
+        result = task_function()
 
-def print_report():
+        if not isinstance(result, dict):
+            raise TypeError("Агент должен вернуть result в формате dict.")
+
+        status = result.get("status")
+        if status not in VALID_STATUSES:
+            raise ValueError(
+                "Результат агента должен содержать status: "
+                "success, partial, failed или blocked."
+            )
+
+        _write_event(
+            "task_end",
+            run_id,
+            task_num,
+            agent,
+            status=status,
+            summary=result.get("summary"),
+            error=result.get("error"),
+        )
+
+        return result
+
+    except Exception as error:
+        _write_event(
+            "task_end",
+            run_id,
+            task_num,
+            agent,
+            status="failed",
+            summary=None,
+            error=str(error),
+        )
+        raise
+
+
+def print_report() -> None:
+    # Показывает отчёт по задачам из журнала.
     if not os.path.exists(JOURNAL_PATH):
         print("Журнал пока пуст.")
         return
 
     tasks = {}
-    with open(JOURNAL_PATH, "r", encoding="utf-8") as f:
-        for line in f:
+
+    with open(JOURNAL_PATH, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
             if not line.strip():
                 continue
-            event = json.loads(line)
-            t_id = event.get("task_id")
-            ev_type = event.get("type")
 
-            if ev_type == "task_start":
-                tasks[t_id] = {
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                print(f"Пропущена повреждённая строка: {line_number}")
+                continue
+
+            task_id = event.get("task_id")
+            event_type = event.get("type")
+            payload = event.get("payload") or {}
+
+            if not task_id:
+                continue
+
+            if event_type == "task_start":
+                try:
+                    start = datetime.fromisoformat(event["ts"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                tasks[task_id] = {
+                    "run_id": event.get("run_id"),
                     "agent": event.get("agent"),
-                    "task": event["payload"].get("task"),
-                    "start": datetime.fromisoformat(event["ts"]),
+                    "task": payload.get("task"),
+                    "start": start,
                     "duration": None,
                     "status": "в процессе",
+                    "summary": None,
+                    "error": None,
                 }
-            elif ev_type == "task_end" and t_id in tasks:
-                end_time = datetime.fromisoformat(event["ts"])
-                tasks[t_id]["duration"] = (end_time - tasks[t_id]["start"]).total_seconds()
-                tasks[t_id]["status"] = event["payload"].get("status")
+
+            elif event_type == "task_end" and task_id in tasks:
+                try:
+                    end = datetime.fromisoformat(event["ts"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                item = tasks[task_id]
+                item["duration"] = (end - item["start"]).total_seconds()
+                item["status"] = payload.get("status", "не указан")
+                item["summary"] = payload.get("summary")
+                item["error"] = payload.get("error")
 
     if not tasks:
         print("Записей о задачах пока нет.")
         return
 
-    print(f"{'АГЕНТ':<16} | {'ВРЕМЯ':<10} | {'СТАТУС':<12} | ЗАДАЧА")
-    print("-" * 70)
-    for t_id, info in tasks.items():
-        dur_str = f"{info['duration']:.2f} сек" if info["duration"] is not None else "..."
-        print(f"{str(info['agent']):<16} | {dur_str:<10} | {str(info['status']):<12} | {info['task']}")
+    print(f"{'АГЕНТ':<16} | {'ВРЕМЯ':<12} | {'СТАТУС':<12} | ЗАДАЧА")
+    print("-" * 85)
+
+    for item in tasks.values():
+        duration = (
+            f"{item['duration']:.2f} сек"
+            if item["duration"] is not None
+            else "..."
+        )
+        print(
+            f"{str(item['agent']):<16} | "
+            f"{duration:<12} | "
+            f"{str(item['status']):<12} | "
+            f"{item['task']}"
+        )
+        if item["summary"]:
+            print(f"  Результат: {item['summary']}")
+        if item["error"]:
+            print(f"  Ошибка: {item['error']}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Система логирования и генерации ID для агентов")
-    parser.add_argument("--new-id", action="store_true", help="Сгенерировать новый task_id")
-    parser.add_argument("--report", action="store_true", help="Показать отчёт: кто, над чем и сколько работал")
-    # parser.add_argument("--demo", action="store_true", help="Создать тестовую запись для проверки")
+    parser = argparse.ArgumentParser(
+        description="Журналирование задач Runtime"
+    )
+    parser.add_argument(
+        "--new-id",
+        action="store_true",
+        help="Сгенерировать новый task_id",
+    )
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="Показать отчёт",
+    )
 
     args = parser.parse_args()
 
@@ -101,11 +222,5 @@ if __name__ == "__main__":
         print(new_id("task"))
     elif args.report:
         print_report()
-    # elif args.demo:
-    #     r_id = new_id("run")
-    #     t_id = start_task(r_id, "local_agent", "Тестовая задача проверки журнала")
-    #     time.sleep(1.2)
-    #     end_task(r_id, t_id, "local_agent", {"status": "success", "summary": "Ок", "error": None})
-    #     print("Тестовая запись добавлена. Теперь запусти: python journal.py --report")
     else:
         parser.print_help()
