@@ -8,7 +8,7 @@
 - `apply.sh` — проверяет точный базовый commit и чистоту checkout, затем проверяет и применяет patch.
 - `LICENSE.OpenCode-MIT` и `NOTICE.md` — лицензия и уведомления об исходном OpenCode.
 
-Размер сжатого patch: 2 246 569 байт. SHA-256: `da15b08659d2ad01b58c2fe4129fa3d8107f9fa6d75fb77e139efc10fabae873`.
+Размер сжатого patch: 2 247 119 байт. SHA-256: `0b7b88193b41ad0d91798f3248d0bfbc9d26ff5c5da94e78142cfab24a771de3`.
 
 Все инструкции агентов хранятся в Markdown-файлах. Для HTTP API нужно задать `OPENCODE_EXTERNAL_API_HOSTS` со списком HTTPS-хостов. Учётные данные через HTTP URL и заголовки не принимаются; авторизованные интеграции подключайте через MCP. Script Agent выполняет скрипты в Runtime с запросом подтверждения, без sandbox.
 
