@@ -6,6 +6,7 @@
 
 - `patches/opencode-v2.patch.gz` — исходный код Ershov UI и OpenCode Runtime: Orchestrator, Local Agent, Script Agent и External Agent, JSON handoff, инструменты, подтверждения операций, отображение вызванных агентов и их последних инструментов, desktop branding и проверки.
 - `apply.sh` — проверяет точный базовый commit и чистоту checkout, затем проверяет и применяет patch.
+- `external-integrations.jsonc` — профиль OpenCode V2 для Jira Cloud, Google Calendar и модели через OpenAI-совместимый API.
 - `LICENSE.OpenCode-MIT` и `NOTICE.md` — лицензия и уведомления об исходном OpenCode.
 
 Размер сжатого patch: 2 263 021 байт. SHA-256: `3711300699ceeca13c1ff5df4bbbccadcbb454d6b43f1581fe1a7ce9c65695bf`.
@@ -59,3 +60,25 @@ cd ../.. && bun run lint:changed
 ### LLM TeamoRouter
 
 Конфигурация регистрирует provider `teamorouter` и модели `deepseek-v4-flash-free` и `deepseek-v4-pro`; платная модель не выбирается автоматически. Ключ в проект не включён. Задайте `TEAMOROUTER_API_KEY` для процесса OpenCode или подключите provider штатной авторизацией OpenCode.
+
+## Интеграции из ТЗ
+
+Профиль подключает Jira Cloud через официальный [Atlassian MCP](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/), Google Calendar через официальный [Calendar MCP](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server) и TeamoRouter как OpenAI-совместимый провайдер для модели оркестратора и субагентов. Для календаря выбраны разрешения на чтение списка календарей и событий. External Agent вызывает Jira и календарь через `mcp_call`. Валидатор запрашивает подтверждение перед вызовом.
+
+1. Для Jira подготовьте аккаунт на сайте Jira Cloud. Для Google создайте OAuth-клиент типа Web application с опцией **Use this client for an AI-powered agent**, включите Calendar API и Calendar MCP и зарегистрируйте URI `http://127.0.0.1:19876/callback`. Настройте `GOOGLE_CALENDAR_MCP_CLIENT_ID` и `GOOGLE_CALENDAR_MCP_CLIENT_SECRET` в окружении запуска Runtime. Google выдаёт токен обновления при предоставлении доступа offline.
+2. Задайте `OPENCODE_CONFIG` абсолютным путём к профилю. Пример для локального checkout в PowerShell.
+
+   ```powershell
+   cd 'C:\Users\Иван\opencode-v2'
+   $env:OPENCODE_CONFIG = (Resolve-Path '.\packages\AI-Agent_Practice\ershov-ai\external-integrations.jsonc').Path
+   bun run dev:desktop
+   ```
+
+   Если репозитории клонированы рядом, укажите путь `..\AI-Agent_Practice\ershov-ai\external-integrations.jsonc`. При уже работающем фоновом Runtime завершите его штатно перед новым запуском, чтобы он получил переменные окружения. Если `OPENCODE_CONFIG` уже указывает на ваш профиль, перенесите в него нужные записи вместо замены пути.
+3. В Ershov AI откройте штатный интерфейс OpenCode, запустите `/mcps` и войдите в `jira` и `google-calendar`. Для Jira на экране согласия выберите свой сайт, а для календаря — свою учётную запись Google. OpenCode [хранит и обновляет OAuth-токены](https://opencode.ai/docs/mcp-servers/#oauth).
+4. Начните с чтения. Примеры запросов:
+
+   - «Через External Agent используй MCP-сервер `jira` и покажи заголовок и статус задачи `PROJ-123` на моём сайте Jira». Подставьте реальный ключ задачи и, если у вас несколько сайтов, её URL.
+   - «Через External Agent используй `google-calendar` и покажи ближайшие три события моего основного календаря».
+
+Для демонстрации прямого HTTPS-запроса без OAuth дополнительно задайте `OPENCODE_EXTERNAL_API_HOSTS=api.github.com` в окружении Runtime и попросите External Agent сделать `GET https://api.github.com/repos/octocat/Hello-World`. Разрешённые хосты задаются точными именами через запятую. Jira и календарь используют MCP, поэтому их хосты в этот список добавлять не нужно.
