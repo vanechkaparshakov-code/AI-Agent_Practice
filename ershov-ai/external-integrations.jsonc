@@ -31,6 +31,17 @@
           "redirect_uri": "http://127.0.0.1:19876/callback",
           "scope": "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly offline_access"
         }
+      },
+      "google-drive": {
+        "type": "remote",
+        "url": "https://drivemcp.googleapis.com/mcp/v1self",
+        "codemode": false,
+        "oauth": {
+          "client_id": "{env:GOOGLE_DRIVE_MCP_CLIENT_ID}",
+          "client_secret": "{env:GOOGLE_DRIVE_MCP_CLIENT_SECRET}",
+          "redirect_uri": "http://127.0.0.1:19877/callback",
+          "scope": "https://www.googleapis.com/auth/drive.readonly"
+        }
       }
     }
   }
